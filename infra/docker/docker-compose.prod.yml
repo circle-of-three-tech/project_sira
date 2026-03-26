@@ -1,0 +1,134 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────
+#  Sira — Production Overrides
+#  Usage: docker compose \
+#    -f infra/docker/docker-compose.yml \
+#    -f infra/docker/docker-compose.prod.yml up -d
+# ─────────────────────────────────────────────
+
+services:
+
+  postgres:
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # no init.sql mount in prod — migrations run separately
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports: []  # not exposed publicly in prod — pgbouncer only
+
+  pgbouncer:
+    environment:
+      POSTGRESQL_HOST: ${POSTGRES_HOST:-postgres}
+      POSTGRESQL_USERNAME: ${POSTGRES_USER}
+      POSTGRESQL_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRESQL_DATABASE: ${POSTGRES_DB}
+      PGBOUNCER_MAX_CLIENT_CONN: 500
+      PGBOUNCER_DEFAULT_POOL_SIZE: 40
+
+  redis:
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    ports: []  # not exposed in prod
+
+  orchestrator:
+    build:
+      dockerfile: services/orchestrator/Dockerfile
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      AGENT_SERVICE_URL: ${AGENT_SERVICE_URL}
+      PIPELINE_SERVICE_URL: ${PIPELINE_SERVICE_URL}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      META_APP_SECRET: ${META_APP_SECRET}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN}
+      LOG_LEVEL: info
+    volumes: []  # no source mounts in prod
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  agent:
+    build:
+      dockerfile: services/agent/Dockerfile
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      LOG_LEVEL: info
+    volumes: []
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 1G  # agent needs more for embedding cache
+
+  pipeline:
+    build:
+      dockerfile: services/pipeline/Dockerfile
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      ORCHESTRATION_URL: ${ORCHESTRATION_URL}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      LOG_LEVEL: info
+    volumes: []
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  ingest:
+    build:
+      dockerfile: services/ingest/Dockerfile
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      LOG_LEVEL: info
+    volumes: []
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  api:
+    build:
+      dockerfile: services/api/Dockerfile
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      JWT_SECRET: ${JWT_SECRET}
+      LOG_LEVEL: info
+    volumes: []
+    restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  nginx:
+    volumes:
+      - ../../infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../infra/nginx/conf.d:/etc/nginx/conf.d:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro   # SSL certs from certbot
+    ports:
+      - "80:80"
+      - "443:443"
+
+  # remove dev-only tools in prod
+  bullboard:
+    deploy:
+      replicas: 0

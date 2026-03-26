@@ -1,0 +1,40 @@
+{
+  "name": "sira",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Sira — AI sales agent for real estate and vendors",
+  "packageManager": "pnpm@9.0.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "db:migrate": "turbo run db:migrate --filter=@sira/db",
+    "db:studio": "turbo run db:studio --filter=@sira/db",
+    "ingest": "turbo run start --filter=@sira/ingest",
+    "clean": "turbo run clean && rm -rf node_modules",
+    "format": "prettier --write \"**/*.{js,ts,json,md}\"",
+    "format:check": "prettier --check \"**/*.{js,ts,json,md}\""
+  },
+  "workspaces": [
+    "services/*",
+    "packages/*"
+  ],
+  "devDependencies": {
+    "turbo": "^2.0.0",
+    "prettier": "^3.3.0",
+    "eslint": "^9.0.0",
+    "@eslint/js": "^9.0.0",
+    "dotenv-cli": "^7.4.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "pg": "^8.12.0"
+    }
+  }
+}

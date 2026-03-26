@@ -1,0 +1,254 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────
+#  Sira — Local Development Stack
+#  Usage: docker compose -f infra/docker/docker-compose.yml up
+# ─────────────────────────────────────────────
+
+networks:
+  sira-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
+  pgbouncer-logs:
+
+services:
+
+  # ── Postgres 16 + pgVector ───────────────────
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: sira-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sira_user
+      POSTGRES_PASSWORD: sira_local_password
+      POSTGRES_DB: sira_db
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./../../infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    networks:
+      - sira-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sira_user -d sira_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── PgBouncer — connection pooler ────────────
+  pgbouncer:
+    image: bitnami/pgbouncer:latest
+    container_name: sira-pgbouncer
+    restart: unless-stopped
+    environment:
+      POSTGRESQL_HOST: postgres
+      POSTGRESQL_PORT: 5432
+      POSTGRESQL_USERNAME: sira_user
+      POSTGRESQL_PASSWORD: sira_local_password
+      POSTGRESQL_DATABASE: sira_db
+      PGBOUNCER_PORT: 6432
+      PGBOUNCER_POOL_MODE: transaction
+      PGBOUNCER_MAX_CLIENT_CONN: 200
+      PGBOUNCER_DEFAULT_POOL_SIZE: 20
+    ports:
+      - "6432:6432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - sira-net
+
+  # ── Redis — job queue (BullMQ) ────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: sira-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass sira_local_redis
+    volumes:
+      - redis-data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - sira-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "sira_local_redis", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Orchestrator service ──────────────────────
+  orchestrator:
+    build:
+      context: ../..
+      dockerfile: services/orchestrator/Dockerfile.dev
+    container_name: sira-orchestrator
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      DATABASE_URL: postgresql://sira_user:sira_local_password@pgbouncer:6432/sira_db
+      REDIS_URL: redis://:sira_local_redis@redis:6379
+      AGENT_SERVICE_URL: http://agent:3002
+      PIPELINE_SERVICE_URL: http://pipeline:3003
+      INTERNAL_API_KEY: local_internal_key
+      META_APP_SECRET: local_meta_secret
+      WHATSAPP_VERIFY_TOKEN: local_verify_token
+      LOG_LEVEL: debug
+    ports:
+      - "3001:3001"
+    volumes:
+      - ../../services/orchestrator/src:/app/services/orchestrator/src
+      - ../../packages:/app/packages
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    networks:
+      - sira-net
+
+  # ── Agent service ─────────────────────────────
+  agent:
+    build:
+      context: ../..
+      dockerfile: services/agent/Dockerfile.dev
+    container_name: sira-agent
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3002
+      DATABASE_URL: postgresql://sira_user:sira_local_password@pgbouncer:6432/sira_db
+      REDIS_URL: redis://:sira_local_redis@redis:6379
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      INTERNAL_API_KEY: local_internal_key
+      LOG_LEVEL: debug
+    ports:
+      - "3002:3002"
+    volumes:
+      - ../../services/agent/src:/app/services/agent/src
+      - ../../packages:/app/packages
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    networks:
+      - sira-net
+
+  # ── Pipeline service ──────────────────────────
+  pipeline:
+    build:
+      context: ../..
+      dockerfile: services/pipeline/Dockerfile.dev
+    container_name: sira-pipeline
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3003
+      DATABASE_URL: postgresql://sira_user:sira_local_password@pgbouncer:6432/sira_db
+      REDIS_URL: redis://:sira_local_redis@redis:6379
+      ORCHESTRATION_URL: http://orchestrator:3001
+      INTERNAL_API_KEY: local_internal_key
+      LOG_LEVEL: debug
+    ports:
+      - "3003:3003"
+    volumes:
+      - ../../services/pipeline/src:/app/services/pipeline/src
+      - ../../packages:/app/packages
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    networks:
+      - sira-net
+
+  # ── Ingest service ────────────────────────────
+  ingest:
+    build:
+      context: ../..
+      dockerfile: services/ingest/Dockerfile.dev
+    container_name: sira-ingest
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3004
+      DATABASE_URL: postgresql://sira_user:sira_local_password@pgbouncer:6432/sira_db
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      INTERNAL_API_KEY: local_internal_key
+      LOG_LEVEL: debug
+    ports:
+      - "3004:3004"
+    volumes:
+      - ../../services/ingest/src:/app/services/ingest/src
+      - ../../packages:/app/packages
+    depends_on:
+      pgbouncer:
+        condition: service_started
+    networks:
+      - sira-net
+
+  # ── Admin API ─────────────────────────────────
+  api:
+    build:
+      context: ../..
+      dockerfile: services/api/Dockerfile.dev
+    container_name: sira-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3005
+      DATABASE_URL: postgresql://sira_user:sira_local_password@pgbouncer:6432/sira_db
+      REDIS_URL: redis://:sira_local_redis@redis:6379
+      INTERNAL_API_KEY: local_internal_key
+      JWT_SECRET: local_jwt_secret_change_in_prod
+      LOG_LEVEL: debug
+    ports:
+      - "3005:3005"
+    volumes:
+      - ../../services/api/src:/app/services/api/src
+      - ../../packages:/app/packages
+    depends_on:
+      pgbouncer:
+        condition: service_started
+    networks:
+      - sira-net
+
+  # ── Nginx — reverse proxy ─────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: sira-nginx
+    restart: unless-stopped
+    volumes:
+      - ../../infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../infra/nginx/conf.d:/etc/nginx/conf.d:ro
+    ports:
+      - "80:80"
+    depends_on:
+      - orchestrator
+      - agent
+      - pipeline
+      - ingest
+      - api
+    networks:
+      - sira-net
+
+  # ── BullMQ dashboard (dev only) ───────────────
+  bullboard:
+    image: deadly0/bull-board:latest
+    container_name: sira-bullboard
+    restart: unless-stopped
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: sira_local_redis
+    ports:
+      - "3099:3000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - sira-net
